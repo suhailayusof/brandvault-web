@@ -103,7 +103,7 @@ function go(p) {
   page = p;
   document.querySelectorAll('.nav').forEach(n => n.classList.toggle('on', n.dataset.p === p));
   $('#side').classList.remove('open');
-  const pages = { library };
+  const pages = { library, upload, requests };
   (pages[p] || soon)();
 }
 
@@ -186,6 +186,171 @@ function card(a, i) {
       <span class="st"><i style="background:${STC[a.status] || 'var(--arch)'}"></i>${cap(a.status)}</span></div>
     <div class="info"><b>${esc(a.title)}</b><small>${esc(brand)}</small>
       <div class="row">${dots}${expBadge(a.expires_at)}</div></div></div>`;
+}
+
+/* ---------- small UI helpers ---------- */
+function toast(msg) {
+  const t = document.createElement('div');
+  t.className = 'toast'; t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3200);
+}
+function openModal(html) {
+  const d = document.createElement('dialog');
+  d.className = 'modal'; d.innerHTML = html;
+  document.body.appendChild(d);
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+  d.showModal();
+  return d;
+}
+const opts = (arr, cur) => arr.map(o => `<option value="${esc(o[0])}"${cur === o[0] ? ' selected' : ''}>${esc(o[1])}</option>`).join('');
+
+/* ---------- upload ---------- */
+let upFile = null;
+const guessType = n => /\.(jpe?g|png|gif|webp|heic)$/i.test(n) ? 'image' : /\.(mp4|mov|webm)$/i.test(n) ? 'video' : 'document';
+
+async function upload() {
+  const [b, c] = await Promise.all([
+    sb.from('brands').select('id,name').order('name'),
+    sb.from('campaigns').select('id,name,brand_id').order('name')
+  ]);
+  brands = b.data || [];
+  const camps = c.data || [];
+  upFile = null;
+  $('#view').innerHTML = `<div class="pad"><h1 class="greet" style="padding:0">Upload asset</h1>
+    <p class="muted">Add a new file to your brand library.</p>
+    <div class="two">
+      <div class="box"><h3>File</h3>
+        <label class="drop" id="drop"><input id="uf" type="file" hidden><span id="dt">Click to choose a file</span></label></div>
+      <div class="box"><h3>Details</h3><div class="form">
+        <label>Title<input id="ut"></label>
+        <label>Brand<select id="ub">${opts([['', 'Choose a brand…'], ...brands.map(x => [x.id, x.name])], '')}</select></label>
+        <label>Campaign (optional)<select id="uc"></select></label>
+        <label>Type<select id="uy">${opts([['image', 'image'], ['video', 'video'], ['document', 'document']], 'image')}</select></label>
+        <label>Keywords (separate with commas)<input id="uk"></label>
+        <label>Usage notes<textarea id="un" rows="3"></textarea></label>
+        <label>Expiry date (optional)<input id="ue" type="date"></label>
+        <div id="um"></div><button class="btn" id="ubtn">Upload asset</button></div></div>
+    </div></div>`;
+
+  const fillCamps = () => {
+    const id = $('#ub').value;
+    $('#uc').innerHTML = opts([['', 'None'], ...camps.filter(x => String(x.brand_id) === id).map(x => [x.id, x.name])], '');
+  };
+  fillCamps();
+  $('#ub').onchange = fillCamps;
+
+  $('#uf').onchange = e => {
+    upFile = e.target.files[0];
+    if (!upFile) return;
+    const type = guessType(upFile.name);
+    $('#uy').value = type;
+    if (!$('#ut').value) $('#ut').value = upFile.name.replace(/\.[^.]+$/, '');
+    $('#dt').innerHTML = type === 'image'
+      ? `<img src="${URL.createObjectURL(upFile)}" alt=""><small>${esc(upFile.name)}</small>`
+      : esc(upFile.name);
+  };
+
+  $('#ubtn').onclick = async () => {
+    const msg = t => $('#um').innerHTML = t ? `<div class="err">${esc(t)}</div>` : '';
+    if (!$('#ut').value.trim()) return msg('Please enter a title.');
+    if (!upFile) return msg('Please choose a file first.');
+    if (!$('#ub').value) return msg('Please choose a brand.');
+    msg('');
+    $('#ubtn').disabled = true; $('#ubtn').textContent = 'Uploading…';
+    try {
+      const safe = upFile.name.replace(/[^A-Za-z0-9._-]/g, '_');
+      const path = `${me.id}/${Date.now()}_${safe}`;
+      let r = await sb.storage.from('assets').upload(path, upFile, { contentType: upFile.type || 'application/octet-stream' });
+      if (r.error) throw r.error;
+      const ins = await sb.from('assets').insert({
+        title: $('#ut').value.trim(),
+        brand_id: Number($('#ub').value),
+        campaign_id: $('#uc').value ? Number($('#uc').value) : null,
+        asset_type: $('#uy').value,
+        keywords: $('#uk').value.split(',').map(k => k.trim()).filter(Boolean),
+        expires_at: $('#ue').value || null,
+        usage_notes: $('#un').value.trim(),
+        file_path: path
+      }).select('id').single();
+      if (ins.error) throw ins.error;
+      r = await sb.from('asset_versions').insert({ asset_id: ins.data.id, version_no: 1, file_path: path });
+      if (r.error) throw r.error;
+      toast('Asset uploaded.');
+      go('library');
+    } catch (e) {
+      msg('Upload failed: ' + (e.message || e));
+      $('#ubtn').disabled = false; $('#ubtn').textContent = 'Upload asset';
+    }
+  };
+}
+
+/* ---------- creative requests ---------- */
+const RS = ['submitted', 'in_progress', 'in_review', 'delivered'];
+const RL = { submitted: 'Submitted', in_progress: 'In progress', in_review: 'In review', delivered: 'Delivered' };
+const RC = { submitted: 'var(--arch)', in_progress: 'var(--amber)', in_review: '#8B5E3C', delivered: 'var(--ok)' };
+let rFilter = '';
+function setR(s) { rFilter = s; requests(); }
+
+async function requests() {
+  const { data, error } = await sb.from('creative_requests').select('*').order('created_at', { ascending: false });
+  if (error) { $('#view').innerHTML = `<div class="soon">Could not load requests: ${esc(error.message)}</div>`; return; }
+  const cnt = s => s ? data.filter(r => r.status === s).length : data.length;
+  const list = data.filter(r => !rFilter || r.status === rFilter);
+  const today = iso(new Date());
+  $('#view').innerHTML = `<div class="pad">
+    <div class="head2"><div><h1 class="greet" style="padding:0">Creative Requests</h1>
+      <p class="muted">Ask for posters, social graphics, banners and campaign visuals.</p></div>
+      <button class="btn sm" onclick="requestForm()">+ New request</button></div>
+    <div class="chips" style="padding:16px 0 8px">${chip('All (' + cnt('') + ')', !rFilter, "setR('')") +
+      RS.map(s => chip(RL[s] + ' (' + cnt(s) + ')', rFilter === s, `setR('${s}')`)).join('')}</div>
+    <div class="grid2">${list.length ? list.map(r => reqCard(r, today)).join('') : '<div class="empty">No requests here yet.</div>'}</div></div>`;
+}
+
+function reqCard(r, today) {
+  const late = r.status !== 'delivered' && r.deadline < today;
+  const status = me.role === 'admin'
+    ? `<select class="stsel" style="background:${RC[r.status]}" onchange="setReqStatus('${r.id}',this.value)">${opts(RS.map(s => [s, RL[s]]), r.status)}</select>`
+    : `<span class="spill" style="background:${RC[r.status]}">${RL[r.status]}</span>`;
+  return `<div class="card rc"><div class="info" style="padding:18px">
+    <b style="white-space:normal;font-size:1.02rem">${esc(r.title)}${r.urgent ? ' <span class="exp bad">Urgent</span>' : ''}</b>
+    <small>${esc(r.department)} - ${esc(r.material_type)}</small>
+    <p style="margin:10px 0;font-size:.88rem;line-height:1.5">${esc(r.brief)}</p>
+    <small>Due ${esc(r.deadline)}${late ? ' <span class="exp bad">Overdue</span>' : ''}${r.linked_asset ? ' | Asset: ' + esc(r.linked_asset) : ''}</small>
+    <div style="margin-top:12px">${status}</div></div></div>`;
+}
+
+async function setReqStatus(id, status) {
+  const { data, error } = await sb.from('creative_requests').update({ status }).eq('id', id).select();
+  if (error || !data.length) toast('Only admins can change a request’s status.');
+  requests();
+}
+
+async function requestForm() {
+  const assets = (await sb.from('assets').select('title').order('title')).data || [];
+  const d = new Date(Date.now() + 7 * 864e5);
+  const dlg = openModal(`<form class="form"><h2 class="logo" style="font-size:1.5rem">New creative request</h2>
+    <label>Title<input name="title" required></label>
+    <label>Department<select name="dept">${opts(['Marketing', 'Sales', 'HR', 'Events', 'Product', 'Finance', 'Other'].map(x => [x, x]), '')}</select></label>
+    <label>What do you need?<select name="mat">${opts(['Poster', 'Social media graphic', 'Banner', 'Campaign visual', 'Other'].map(x => [x, x]), '')}</select></label>
+    <label>Brief<textarea name="brief" rows="4" required placeholder="Size, message, audience, where it will be used"></textarea></label>
+    <label>Deadline<input name="deadline" type="date" required min="${iso(new Date())}" value="${iso(d)}"></label>
+    <label>Related asset (optional)<select name="asset">${opts([['', 'None'], ...assets.map(a => [a.title, a.title])], '')}</select></label>
+    <label class="chk"><input name="urgent" type="checkbox"> Mark as urgent</label>
+    <div id="rm"></div>
+    <div class="acts"><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn">Send request</button></div></form>`);
+  dlg.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const { error } = await sb.from('creative_requests').insert({
+      title: f.title.value.trim(), department: f.dept.value, material_type: f.mat.value,
+      brief: f.brief.value.trim(), deadline: f.deadline.value,
+      linked_asset: f.asset.value || null, urgent: f.urgent.checked
+    });
+    if (error) { dlg.querySelector('#rm').innerHTML = `<div class="err">Could not send: ${esc(error.message)}</div>`; return; }
+    dlg.close(); toast('Request sent to the creative team.'); requests();
+  };
 }
 
 /* ---------- start ---------- */
