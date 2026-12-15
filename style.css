@@ -158,3 +158,12 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .vimg{display:block;margin:0 auto;max-width:100%;max-height:85vh;object-fit:contain;cursor:zoom-in;border-radius:12px;background:#111}
 .vimg.z{max-width:none;max-height:none;cursor:zoom-out}
 .viewer{overflow:auto}
+
+.modal{overflow:auto}
+.modal h3{font-size:1rem;margin-top:4px}
+
+/* ---- colour + duplicates ---- */
+.pal.sel i{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.dupw{margin-top:12px;border:1px solid var(--amber);background:rgba(217,142,4,.1);border-radius:16px;padding:14px;display:grid;gap:4px}
+.dupw b{color:#B97800;font-size:.9rem}
+.dupw small{color:var(--muted);font-size:.78rem}

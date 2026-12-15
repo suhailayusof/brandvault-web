@@ -40,7 +40,7 @@ function toggleTheme() {
 
 /* ---------- state ---------- */
 let me = null, page = 'library', brands = [];
-const state = { q: '', brand: null, status: '', type: '', expiry: '', sort: 'newest' };
+const state = { q: '', brand: null, status: '', type: '', expiry: '', sort: 'newest', colour: '' };
 
 /* ---------- login / start ---------- */
 function showLogin() {
@@ -130,7 +130,8 @@ async function library() {
       ${sel('f-type', [['', 'All types'], ['image', 'Image'], ['video', 'Video'], ['document', 'Document']], state.type)}
       ${sel('f-status', [['', 'Any status'], ['draft', 'Draft'], ['approved', 'Approved'], ['archived', 'Archived']], state.status)}
       ${sel('f-exp', [['', 'Any expiry'], ['soon', 'Expiring soon'], ['expired', 'Expired']], state.expiry)}
-      ${sel('f-sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ['az', 'A-Z'], ['za', 'Z-A']], state.sort)}</div>
+      ${sel('f-sort', [['newest', 'Newest'], ['oldest', 'Oldest'], ['az', 'A-Z'], ['za', 'Z-A']], state.sort)}
+      <button class="chip${state.colour ? ' on' : ''}" onclick="colourFilter()">${state.colour ? 'Colour ' + state.colour : 'Colour'}</button></div>
     <div class="chips" id="chips"></div><div class="grid" id="grid"></div>`;
 
   $('#q').oninput = debounce(e => { state.q = e.target.value.trim(); loadAssets(); }, 400);
@@ -161,12 +162,13 @@ async function loadAssets() {
   const { data, error } = await q.order(az ? 'title' : 'created_at', { ascending: state.sort === 'oldest' || state.sort === 'az' });
   if (error) { g.innerHTML = `<div class="empty">Could not load assets: ${esc(error.message)}</div>`; return; }
 
+  const list = state.colour ? data.filter(a => paletteMatches(a.palette || [], state.colour)) : data;
   // Files are private, so each image needs a temporary link.
-  await Promise.all(data.filter(a => a.asset_type === 'image').map(async a => {
+  await Promise.all(list.filter(a => a.asset_type === 'image').map(async a => {
     const r = await sb.storage.from('assets').createSignedUrl(a.file_path, 3600);
     a._t = r.data?.signedUrl;
   }));
-  g.innerHTML = data.length ? data.map(card).join('') : '<div class="empty">No assets found.<br>Try a different search or clear your filters.</div>';
+  g.innerHTML = list.length ? list.map(card).join('') : '<div class="empty">No assets found.<br>Try a different search or clear your filters.</div>';
 }
 
 const STC = { approved: 'var(--ok)', draft: 'var(--amber)', archived: 'var(--arch)' };
@@ -222,7 +224,7 @@ async function upload() {
     <p class="muted">Add a new file to your brand library.</p>
     <div class="two">
       <div class="box"><h3>File</h3>
-        <label class="drop" id="drop"><input id="uf" type="file" hidden><span id="dt">Click to choose a file</span></label></div>
+        <label class="drop" id="drop"><input id="uf" type="file" hidden><span id="dt">Click to choose a file</span></label><div id="dup"></div></div>
       <div class="box"><h3>Details</h3><div class="form">
         <label>Title<input id="ut"></label>
         <label>Brand<select id="ub">${opts([['', 'Choose a brand…'], ...brands.map(x => [x.id, x.name])], '')}</select></label>
@@ -250,6 +252,7 @@ async function upload() {
     $('#dt').innerHTML = type === 'image'
       ? `<img src="${URL.createObjectURL(upFile)}" alt=""><small>${esc(upFile.name)}</small>`
       : esc(upFile.name);
+    analyseUpload(type);
   };
 
   $('#ubtn').onclick = async () => {
@@ -272,7 +275,8 @@ async function upload() {
         keywords: $('#uk').value.split(',').map(k => k.trim()).filter(Boolean),
         expires_at: $('#ue').value || null,
         usage_notes: $('#un').value.trim(),
-        file_path: path
+        file_path: path,
+        palette: upA.pal?.hex || null, color_tags: upA.pal?.tags || null, phash: upA.hash || null
       }).select('id').single();
       if (ins.error) throw ins.error;
       r = await sb.from('asset_versions').insert({ asset_id: ins.data.id, version_no: 1, file_path: path });
@@ -354,7 +358,7 @@ async function requestForm() {
 }
 
 /* ---------- dashboard (admin) ---------- */
-const FAM = { Red: '#D32F2F', Orange: '#F57C00', Yellow: '#FBC02D', Green: '#388E3C', Blue: '#1976D2', Purple: '#7B1FA2', Pink: '#EC407A', Brown: '#795548', Black: '#212121', White: '#FAFAFA', Gray: '#9E9E9E', Grey: '#9E9E9E', Beige: '#D7C4A3', Teal: '#00897B', Cream: '#F5E6C8' };
+const FAM = { red: '#D32F2F', orange: '#F57C00', yellow: '#FBC02D', green: '#388E3C', teal: '#00897B', blue: '#1976D2', purple: '#7B1FA2', pink: '#EC407A', brown: '#795548', black: '#212121', white: '#FFFFFF', grey: '#9E9E9E' };
 const adminOnly = () => { $('#view').innerHTML = '<div class="soon">This page is for admins only.</div>'; };
 
 function barBox(title, obj, total, colorOf) {
@@ -367,7 +371,7 @@ function barBox(title, obj, total, colorOf) {
 async function dashboard() {
   if (me.role !== 'admin') return adminOnly();
   const { data: rows, error } = await sb.from('assets')
-    .select('title,asset_type,status,created_at,color_tags,expires_at,brands(name)').order('created_at', { ascending: false });
+    .select('id,title,file_path,phash,asset_type,status,created_at,color_tags,expires_at,brands(name)').order('created_at', { ascending: false });
   if (error) { $('#view').innerHTML = `<div class="soon">Could not load dashboard: ${esc(error.message)}</div>`; return; }
 
   const today = iso(new Date()), soonD = iso(new Date(Date.now() + 30 * 864e5));
@@ -383,6 +387,19 @@ async function dashboard() {
   const h = new Date().getHours();
   const hello = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
   const attn = [...expired, ...soon];
+  const imgs = rows.filter(r => r.asset_type === 'image');
+  const hashed = imgs.filter(r => r.phash), todo = imgs.filter(r => !r.phash);
+  dashTodo = todo;
+  const pairs = [];
+  for (let i = 0; i < hashed.length; i++) for (let j = i + 1; j < hashed.length; j++) {
+    const d = hashDistance(hashed[i].phash, hashed[j].phash);
+    if (d <= SIM) pairs.push({ a: hashed[i], b: hashed[j], d });
+  }
+  pairs.sort((x, y) => x.d - y.d);
+  const dupBox = `<div class="box" style="margin-top:16px"><h3>Possible duplicates</h3><small class="muted">${hashed.length} images checked${todo.length ? ', ' + todo.length + ' not analysed yet' : ''}.</small>
+    ${pairs.slice(0, 10).map(p => `<div class="arow"><div><b>"${esc(p.a.title)}" and "${esc(p.b.title)}"</b><small>${similarityPercent(p.d)}% similar${p.d <= DUP ? ' · likely duplicate' : ''}</small></div>
+      <button class="lnk" data-a="${esc(p.a.file_path)}" data-b="${esc(p.b.file_path)}" data-ta="${esc(p.a.title)}" data-tb="${esc(p.b.title)}" onclick="reviewPair(this)">Review</button></div>`).join('') || (hashed.length ? '<p class="muted">No similar images found.</p>' : '')}
+    ${todo.length ? `<button class="btn ghost sm" style="margin-top:10px" id="an" onclick="analyseAll()">Analyse ${todo.length} images</button>` : ''}</div>`;
 
   $('#view').innerHTML = `<div class="pad">
     <div class="head2"><div><h1 class="greet" style="padding:0">${hello}${first ? ', ' + esc(first) : ''}!</h1>
@@ -390,6 +407,7 @@ async function dashboard() {
       <button class="btn ghost sm" onclick="dashboard()">Refresh</button></div>
     <div class="stats">${stat('Total assets', rows.length)}${stat('Draft', n('draft'))}${stat('Approved', n('approved'))}${stat('Archived', n('archived'))}${stat('With colours', withC.length)}${stat('Expiring soon', soon.length)}${stat('Expired', expired.length)}</div>
     <div class="box attn"><h3>Needs attention</h3>${attn.length ? attn.map(r => `<div class="arow"><div><b>${esc(r.title)}</b><small>${esc(r.brands?.name || 'No brand')} · ${esc(r.expires_at)}</small></div>${expBadge(r.expires_at)}</div>`).join('') : '<p class="muted">Nothing has expired or expires in the next 30 days.</p>'}</div>
+    ${dupBox}
     <div class="grid2" style="margin-top:16px">
       ${barBox('Assets per brand', by(r => r.brands?.name || 'No brand'), rows.length)}
       ${barBox('Assets per type', by(r => r.asset_type || 'unknown'), rows.length)}
@@ -640,7 +658,7 @@ function drawDetail() {
         <div class="drow" style="border:0"><span>Status</span><div>${status}</div></div></div>
       ${a.asset_type === 'image' ? `<div class="box"><h3>Colour palette</h3>${pal.length
         ? `<div class="pals">${pal.map(h => `<button class="pal" data-hex="${esc(h)}" onclick="copyHex(this.dataset.hex)"><i style="background:${esc(h)}"></i>${esc(h)}</button>`).join('')}</div><small class="muted">Tap a colour to copy its code.</small>`
-        : '<p class="muted">No colours detected yet.</p>'}</div>` : ''}
+        : '<p class="muted">No colours detected yet.</p>'}${admin ? `<button class="btn ghost sm" style="margin-top:12px" id="dc" onclick="detectColours()">${pal.length ? 'Re-detect colours' : 'Detect colours'}</button>` : ''}</div>` : ''}
       <div class="box"><h3>Version history</h3>${vers}
         ${admin ? '<button class="btn ghost sm" style="margin-top:10px" onclick="pickVersion()">Upload new version</button>' : '<small class="muted">Only admins can upload a new version.</small>'}</div>
       ${admin ? '<button class="btn ghost" style="color:var(--danger);border-color:var(--danger)" onclick="deleteAsset()">Delete asset</button>' : ''}
@@ -670,27 +688,36 @@ async function editAsset() {
   const a = cur.a;
   const camps = (await sb.from('campaigns').select('id,name,brand_id').order('name')).data || [];
   if (!brands.length) brands = (await sb.from('brands').select('id,name').order('name')).data || [];
+  const type = ['image', 'video', 'document'].includes(a.asset_type) ? a.asset_type : 'document';
+  const help = t => `<small class="muted">${t}</small>`;
   const dlg = openModal(`<form class="form"><h2 class="logo" style="font-size:1.5rem">Edit details</h2>
-    <label>Title<input name="t" required value="${esc(a.title)}"></label>
-    <label>Brand<select name="b">${opts(brands.map(x => [x.id, x.name]), a.brand_id)}</select></label>
-    <label>Campaign (optional)<select name="c"></select></label>
-    <label>Type<select name="y">${opts([['image', 'image'], ['video', 'video'], ['document', 'document']], a.asset_type)}</select></label>
-    <label>Keywords (separate with commas)<input name="k" value="${esc((a.keywords || []).join(', '))}"></label>
-    <label>Usage notes<textarea name="n" rows="3">${esc(a.usage_notes || '')}</textarea></label>
-    <label>Expiry date (optional)<input name="e" type="date" value="${esc(a.expires_at || '')}"></label>
+    <p class="muted" style="margin-top:-8px;font-size:.85rem">${esc(a.title)}</p>
+    <h3>Details</h3>
+    <label>Title<input name="t" value="${esc(a.title)}">${help('A short, clear name that people can search for.')}</label>
+    <label>Brand<select name="b">${opts([['', 'Choose a brand…'], ...brands.map(x => [x.id, x.name])], a.brand_id ?? '')}</select>${help('The brand this asset belongs to.')}</label>
+    <label>Campaign (optional)<select name="c"></select>${help('Only campaigns of the chosen brand are listed.')}</label>
+    <label>Type<select name="y">${opts([['image', 'image'], ['video', 'video'], ['document', 'document']], type)}</select>${help('Images, videos or documents.')}</label>
+    <h3>More information</h3>
+    <label>Keywords (separate with commas)<input name="k" value="${esc((a.keywords || []).join(', '))}">${help('Helps people find it, e.g. summer, banner, logo.')}</label>
+    <label>Usage notes<textarea name="n" rows="3">${esc(a.usage_notes || '')}</textarea>${help('Where and how this asset may be used.')}</label>
+    <label>Expiry date (optional)<input name="e" type="date" value="${esc(a.expires_at || '')}">${help('After this date the asset is flagged as expired and cannot be shared.')}</label>
     <div id="em2"></div>
     <div class="acts"><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn">Save changes</button></div></form>`);
-  const f = dlg.querySelector('form').elements;
+  const f = dlg.querySelector('form').elements, say = t => dlg.querySelector('#em2').innerHTML = `<div class="err">${esc(t)}</div>`;
+  // A saved campaign only shows if it belongs to the chosen brand, otherwise it is cleared.
   const fill = sel => { f.c.innerHTML = opts([['', 'None'], ...camps.filter(x => String(x.brand_id) === f.b.value).map(x => [x.id, x.name])], sel); };
   fill(a.campaign_id); f.b.onchange = () => fill('');
   dlg.querySelector('form').onsubmit = async e => {
     e.preventDefault();
+    if (!f.t.value.trim()) return say('Please enter a title.');
+    if (!f.b.value) return say('Please choose a brand.');
     const { data, error } = await sb.from('assets').update({
       title: f.t.value.trim(), brand_id: Number(f.b.value), campaign_id: f.c.value ? Number(f.c.value) : null,
       asset_type: f.y.value, keywords: f.k.value.split(',').map(k => k.trim()).filter(Boolean),
       usage_notes: f.n.value.trim(), expires_at: f.e.value || null
     }).eq('id', a.id).select();
-    if (error || !data.length) { dlg.querySelector('#em2').innerHTML = `<div class="err">${error ? 'Could not save: ' + esc(error.message) : 'Not allowed: only admins can edit.'}</div>`; return; }
+    if (error) return say('Could not save: ' + error.message);
+    if (!data.length) return say('Not allowed: only admins can edit details.');
     dlg.close(); toast('Details updated.'); openAsset(a.id);
   };
 }
@@ -715,7 +742,7 @@ async function uploadVersion(file) {
     r = await sb.from('asset_versions').insert({ asset_id: a.id, version_no: next, file_path: path });
     if (r.error) throw r.error;
     const upd = { file_path: path };
-    if (a.asset_type === 'image') Object.assign(upd, { palette: null, color_tags: null, phash: null });
+    if (a.asset_type === 'image') { const pl = await extractPalette(file), hs = await computeImageHash(file); if (pl) Object.assign(upd, { palette: pl.hex, color_tags: pl.tags }); if (hs) upd.phash = hs; }
     const u = await sb.from('assets').update(upd).eq('id', a.id).select();
     if (u.error || !u.data.length) return toast('Only admins can replace the current file.');
     toast('Version ' + next + ' uploaded.'); openAsset(a.id);
@@ -764,6 +791,201 @@ function shareSheet() {
       <button class="btn ghost" style="width:100%;margin-top:10px" id="sh-cp">Copy link</button>`;
     dlg.querySelector('#sh-cp').onclick = () => { navigator.clipboard.writeText(url); toast('Link copied.'); };
   };
+}
+
+/* ---------- colour + image analysis (ported from the Flutter app) ---------- */
+const DUP = 10, SIM = 20, COLOUR_TOL = 18;
+let upA = { pal: null, hash: null }, dashTodo = [];
+
+async function pixelsOf(blob, width) {
+  const bmp = await createImageBitmap(blob);
+  const w = width, h = Math.max(1, Math.round(bmp.height * width / bmp.width));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, w, h);
+  return { w, h, px: ctx.getImageData(0, 0, w, h).data };
+}
+const toHex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+
+function colourFamily(r, g, b) {
+  const rf = r / 255, gf = g / 255, bf = b / 255;
+  const mx = Math.max(rf, gf, bf), mn = Math.min(rf, gf, bf), d = mx - mn;
+  let h = 0;
+  if (d !== 0) {
+    if (mx === rf) h = 60 * (((gf - bf) / d) % 6);
+    else if (mx === gf) h = 60 * ((bf - rf) / d + 2);
+    else h = 60 * ((rf - gf) / d + 4);
+  }
+  if (h < 0) h += 360;
+  const s = mx === 0 ? 0 : d / mx, v = mx;
+  if (v < 0.18) return 'black';
+  if (s < 0.10 && v > 0.88) return 'white';
+  if (s < 0.16) return 'grey';
+  if (h >= 15 && h < 50 && v < 0.62) return 'brown';
+  if (h < 15 || h >= 345) return 'red';
+  if (h < 45) return 'orange';
+  if (h < 70) return 'yellow';
+  if (h < 165) return 'green';
+  if (h < 200) return 'teal';
+  if (h < 260) return 'blue';
+  if (h < 300) return 'purple';
+  return 'pink';
+}
+
+async function extractPalette(blob, maxColors = 5) {
+  try {
+    const { px } = await pixelsOf(blob, 96);
+    const cnt = new Int32Array(4096), sr = new Int32Array(4096), sg = new Int32Array(4096), sbl = new Int32Array(4096);
+    let total = 0;
+    for (let i = 0; i + 3 < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      const k = ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4);
+      cnt[k]++; sr[k] += px[i]; sg[k] += px[i + 1]; sbl[k] += px[i + 2]; total++;
+    }
+    if (!total) return null;
+    const order = [];
+    for (let k = 0; k < 4096; k++) if (cnt[k]) order.push(k);
+    order.sort((a, b) => cnt[b] - cnt[a]);
+    const picked = [];
+    for (const k of order) {
+      if (picked.length >= maxColors) break;
+      if (picked.length && cnt[k] < total * 0.01) break;
+      const c = [Math.round(sr[k] / cnt[k]), Math.round(sg[k] / cnt[k]), Math.round(sbl[k] / cnt[k])];
+      if (!picked.some(p => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < 48)) picked.push(c);
+    }
+    if (!picked.length) return null;
+    return { hex: picked.map(toHex), tags: [...new Set(picked.map(p => colourFamily(...p)))] };
+  } catch (_) { return null; }
+}
+
+async function computeImageHash(blob) {
+  try {
+    const { w, h, px } = await pixelsOf(blob, 90);
+    const lum = new Float64Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const a = px[i * 4 + 3], l = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2];
+      lum[i] = l * a / 255 + 255 * (1 - a / 255);
+    }
+    const grid = Array.from({ length: 9 }, () => new Array(9).fill(0));
+    for (let cy = 0; cy < 9; cy++) {
+      const y0 = Math.floor(cy * h / 9), y1 = Math.max(y0 + 1, Math.floor((cy + 1) * h / 9));
+      for (let cx = 0; cx < 9; cx++) {
+        const x0 = Math.floor(cx * w / 9), x1 = Math.max(x0 + 1, Math.floor((cx + 1) * w / 9));
+        let sum = 0, n = 0;
+        for (let y = y0; y < y1 && y < h; y++) for (let x = x0; x < x1 && x < w; x++) { sum += lum[y * w + x]; n++; }
+        grid[cy][cx] = n ? sum / n : 255;
+      }
+    }
+    const bits = [];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(grid[y][x] < grid[y][x + 1] ? 1 : 0);
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) bits.push(grid[y][x] < grid[y + 1][x] ? 1 : 0);
+    let out = '';
+    for (let i = 0; i < 128; i += 4) out += ((bits[i] << 3) | (bits[i + 1] << 2) | (bits[i + 2] << 1) | bits[i + 3]).toString(16);
+    return out;
+  } catch (_) { return null; }
+}
+function hashDistance(a, b) {
+  if (a.length !== b.length) return 128;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } }
+  return d;
+}
+const similarityPercent = d => Math.round((1 - d / 128) * 100);
+
+function normaliseHex(s) { s = String(s || '').trim().replace(/^#/, ''); return /^[0-9a-fA-F]{6}$/.test(s) ? '#' + s.toUpperCase() : null; }
+const lin = c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+const labF = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+function toLab(hex) {
+  const h = normaliseHex(hex);
+  if (!h) return null;
+  const r = lin(parseInt(h.slice(1, 3), 16) / 255), g = lin(parseInt(h.slice(3, 5), 16) / 255), b = lin(parseInt(h.slice(5, 7), 16) / 255);
+  const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
+  const y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
+  const z = (0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883;
+  const fx = labF(x), fy = labF(y), fz = labF(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+function colourDistance(a, b) {
+  const p = toLab(a), q = toLab(b);
+  return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) : Infinity;
+}
+const paletteMatches = (pal, hex, tol = COLOUR_TOL) => pal.some(p => colourDistance(p, hex) <= tol);
+function clusterColours(all, tol = 10, max = 24) {
+  const counts = {};
+  all.forEach(r => { const h = normaliseHex(r); if (h) counts[h] = (counts[h] || 0) + 1; });
+  const reps = [], rc = [];
+  for (const [hex, n] of Object.entries(counts).sort((a, b) => b[1] - a[1])) {
+    const i = reps.findIndex(r => colourDistance(r, hex) <= tol);
+    if (i >= 0) rc[i] += n; else { reps.push(hex); rc.push(n); }
+  }
+  return reps.map((_, i) => i).sort((a, b) => rc[b] - rc[a]).slice(0, max).map(i => reps[i]);
+}
+
+/* ---------- wiring: library filter, upload, detail, dashboard ---------- */
+async function colourFilter() {
+  const rows = (await sb.from('assets').select('palette')).data || [];
+  const sw = clusterColours(rows.flatMap(r => r.palette || []));
+  const d = openModal(`<div class="form"><h2 class="logo" style="font-size:1.4rem">Colour</h2>
+    <p class="muted" style="font-size:.85rem">Shows assets that have a similar shade in their palette.</p>
+    <div class="pals">${sw.length ? sw.map(h => `<button class="pal${state.colour === h ? ' sel' : ''}" data-hex="${h}"><i style="background:${h}"></i></button>`).join('') : '<p class="muted">No colours detected yet.</p>'}</div>
+    <label>Or type a colour code<input id="hx" placeholder="#C4DEE6" value="${esc(state.colour)}"><small class="muted">6 characters, with or without the #</small></label>
+    <div class="acts"><button class="btn ghost" id="cc">Clear</button><button class="btn" id="cd">Done</button></div></div>`);
+  const set = h => { state.colour = h; d.close(); library(); };
+  d.querySelectorAll('.pal').forEach(b => b.onclick = () => set(state.colour === b.dataset.hex ? '' : b.dataset.hex));
+  d.querySelector('#cc').onclick = () => set('');
+  d.querySelector('#cd').onclick = () => set(normaliseHex(d.querySelector('#hx').value) || '');
+}
+
+async function analyseUpload(type) {
+  upA = { pal: null, hash: null };
+  const box = $('#dup'), f = upFile;
+  box.innerHTML = '';
+  if (type !== 'image') return;
+  const pal = await extractPalette(f), hash = await computeImageHash(f);
+  if (f !== upFile) return;
+  upA = { pal, hash };
+  let h = pal ? `<div class="drow"><span style="width:auto">Colours detected</span><div class="pals" style="margin:0">${pal.hex.map(c => `<i class="sw" style="background:${c}"></i>`).join('')}</div></div>` : '';
+  if (hash) {
+    const rows = (await sb.from('assets').select('title,phash,brands(name)')).data || [];
+    const m = rows.filter(r => r.phash).map(r => ({ r, d: hashDistance(hash, r.phash) })).filter(x => x.d <= SIM).sort((a, b) => a.d - b.d).slice(0, 3);
+    if (m.length) h += `<div class="dupw"><b>${m[0].d <= DUP ? 'Likely duplicate found' : 'Similar images found'}</b>${m.map(x => `<small>"${esc(x.r.title)}" (${esc(x.r.brands?.name || 'No brand')}) - ${similarityPercent(x.d)}% similar</small>`).join('')}<small>You can still upload it if this is a different asset.</small></div>`;
+  }
+  box.innerHTML = h;
+}
+
+async function detectColours() {
+  const b = $('#dc');
+  b.disabled = true; b.textContent = 'Analysing…';
+  const r = await sb.storage.from('assets').download(cur.a.file_path);
+  const pl = r.data && await extractPalette(r.data), hs = r.data && await computeImageHash(r.data);
+  if (!pl) { toast('Could not read colours from this file.'); b.disabled = false; b.textContent = 'Detect colours'; return; }
+  const u = await sb.from('assets').update({ palette: pl.hex, color_tags: pl.tags, ...(hs ? { phash: hs } : {}) }).eq('id', cur.a.id).select();
+  if (u.error || !u.data.length) { toast('Not allowed: only admins can update colours.'); b.disabled = false; return; }
+  toast('Colours updated.'); openAsset(cur.a.id);
+}
+
+async function reviewPair(btn) {
+  const [a, b] = await Promise.all([btn.dataset.a, btn.dataset.b].map(p => sb.storage.from('assets').createSignedUrl(p, 600)));
+  openModal(`<h2 class="logo" style="font-size:1.4rem">Review possible duplicate</h2>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;margin:14px 0">${[[a, btn.dataset.ta], [b, btn.dataset.tb]].map(([u, t]) => `<div style="flex:1;min-width:200px"><img src="${esc(u.data?.signedUrl || '')}" style="width:100%;border-radius:12px" alt=""><small>${esc(t)}</small></div>`).join('')}</div>
+    <p class="muted" style="font-size:.8rem">If these are the same image, open the one you do not need from the Library and delete it.</p>`);
+}
+
+async function analyseAll() {
+  const b = $('#an');
+  b.disabled = true;
+  let n = 0, fail = 0;
+  for (const r of dashTodo) {
+    try {
+      const f = await sb.storage.from('assets').download(r.file_path);
+      const hs = f.data && await computeImageHash(f.data), pl = f.data && await extractPalette(f.data);
+      if (!hs) fail++; else await sb.from('assets').update({ phash: hs, ...(pl ? { palette: pl.hex, color_tags: pl.tags } : {}) }).eq('id', r.id);
+    } catch (_) { fail++; }
+    b.textContent = `Analysing ${++n} / ${dashTodo.length}`;
+  }
+  toast(fail ? `Done. ${fail} image(s) could not be analysed.` : 'All images analysed.');
+  dashboard();
 }
 
 /* ---------- start ---------- */
