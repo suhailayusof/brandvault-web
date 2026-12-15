@@ -118,3 +118,16 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .bar2 i{display:block;height:100%;background:var(--accent);border-radius:6px;animation:grow .9s ease-out}
 @keyframes grow{from{width:0}}
 .lnk{border:0;background:none;color:var(--accent);font-weight:600;cursor:pointer;font-size:.85rem;padding:4px 0}
+
+/* ---- content calendar ---- */
+.cal2{display:grid;grid-template-columns:6fr 5fr;gap:20px;margin-top:18px;align-items:start}
+@media(max-width:900px){.cal2{grid-template-columns:1fr}}
+.cgrid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.wd{text-align:center;font-size:.75rem;font-weight:600;color:var(--muted);padding:8px 0}
+.dcell{height:62px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;padding:6px 3px 5px;cursor:pointer;background:var(--surface);border:1px solid var(--sand);border-radius:12px;color:var(--ink);font-weight:600;font-size:.82rem}
+.dcell.today{border:1.8px solid var(--accent)}
+.dcell.sel{background:var(--maroon);border-color:var(--maroon);color:#fff}
+.dots{display:flex;align-items:center;min-height:9px}
+.dots i{width:8px;height:8px;border-radius:50%;margin:0 1.5px;display:inline-block}
+.dcell.sel .dots i{border:1px solid #fff}
+.dots small{font-size:.58rem;font-weight:500;margin-left:2px}
