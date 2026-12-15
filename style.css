@@ -131,3 +131,30 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .dots i{width:8px;height:8px;border-radius:50%;margin:0 1.5px;display:inline-block}
 .dcell.sel .dots i{border:1px solid #fff}
 .dots small{font-size:.58rem;font-weight:500;margin-left:2px}
+
+/* ---- asset detail ---- */
+.det{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;align-items:start}
+@media(max-width:860px){.det{grid-template-columns:1fr}}
+.stackc{display:grid;gap:16px}
+.prev{position:relative;min-height:260px;background:rgba(243,218,223,.35);border:1px solid var(--sand);border-radius:20px;box-shadow:var(--soft);overflow:hidden;display:grid;place-items:center}
+.zoomable{width:100%;max-height:440px;object-fit:contain;cursor:zoom-in}
+.hint{position:absolute;right:12px;bottom:12px;background:rgba(0,0,0,.55);color:#fff;font-size:.72rem;padding:6px 12px;border-radius:20px;pointer-events:none}
+.big svg{width:80px;height:80px;color:var(--accent)}
+.drow{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--sand);align-items:flex-start}
+.drow span{width:100px;flex:none;color:var(--muted);font-size:.85rem}
+.drow b{font-weight:500;font-size:.88rem;word-break:break-word}
+.schip{border:1px solid var(--sand);background:var(--surface);border-radius:30px;padding:7px 16px;font-weight:600;font-size:.8rem;cursor:pointer;color:var(--ink);margin:0 6px 6px 0}
+.schip.on{color:var(--c);border-color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent)}
+.pals{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px}
+.pal{border:0;background:none;cursor:pointer;display:grid;gap:4px;justify-items:center;font-size:.68rem;color:var(--ink)}
+.pal i{width:52px;height:52px;border-radius:50%;border:3px solid var(--surface);box-shadow:0 3px 8px rgba(0,0,0,.2)}
+.vrow{display:flex;align-items:center;gap:12px;padding:8px 0}
+.vd{width:14px;height:14px;border-radius:50%;border:2.5px solid rgba(176,74,90,.6);background:var(--surface);flex:none}
+.vd.cur{background:var(--maroon);border-color:var(--accent)}
+.vrow b{display:block;font-size:.88rem;font-weight:500}
+.qr{display:grid;place-items:center;margin:12px 0}
+.qr svg{width:240px;height:240px;background:#fff;padding:10px;border-radius:16px;border:2px solid var(--sand)}
+.viewer{width:min(1100px,96vw);background:transparent;box-shadow:none;padding:0;color:#fff}
+.vimg{display:block;margin:0 auto;max-width:100%;max-height:85vh;object-fit:contain;cursor:zoom-in;border-radius:12px;background:#111}
+.vimg.z{max-width:none;max-height:none;cursor:zoom-out}
+.viewer{overflow:auto}

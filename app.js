@@ -181,7 +181,7 @@ function card(a, i) {
   const brand = a.brands?.name || 'No brand';
   const icon = a.asset_type === 'video' ? IC.video : IC.file;
   const dots = (a.palette || []).slice(0, 5).map(c => `<span class="dot" style="background:${esc(c)}"></span>`).join('');
-  return `<div class="card" style="animation-delay:${(i % 12) * 45}ms">
+  return `<div class="card" data-id="${esc(a.id)}" onclick="openAsset(this.dataset.id)" style="cursor:pointer;animation-delay:${(i % 12) * 45}ms">
     <div class="thumb">${a._t ? `<img src="${esc(a._t)}" alt="">` : icon}
       <span class="st"><i style="background:${STC[a.status] || 'var(--arch)'}"></i>${cap(a.status)}</span></div>
     <div class="info"><b>${esc(a.title)}</b><small>${esc(brand)}</small>
@@ -575,6 +575,194 @@ async function planForm() {
     cal.sel = new Date(f.date.value + 'T00:00');
     cal.month = new Date(cal.sel.getFullYear(), cal.sel.getMonth(), 1);
     dlg.close(); toast('Post added to the calendar.'); calendar();
+  };
+}
+
+/* ---------- asset detail ---------- */
+let cur = null;
+
+async function openAsset(id) {
+  page = 'detail';
+  document.querySelectorAll('.nav').forEach(n => n.classList.toggle('on', n.dataset.p === 'library'));
+  $('#side').classList.remove('open');
+  $('#view').innerHTML = '<p class="empty">Loading…</p>';
+  const { data, error } = await sb.from('assets')
+    .select('*, brands(name), campaigns(name), profiles!created_by(full_name, email)').eq('id', id).single();
+  if (error) { $('#view').innerHTML = `<div class="soon">Could not load this asset: ${esc(error.message)}</div>`; return; }
+  cur = { a: data, versions: [], url: null };
+  const [v, u] = await Promise.all([
+    sb.from('asset_versions').select('*').eq('asset_id', data.id).order('version_no', { ascending: false }),
+    sb.storage.from('assets').createSignedUrl(data.file_path, 600)
+  ]);
+  cur.versions = v.data || [];
+  cur.url = u.data?.signedUrl || null;
+  drawDetail();
+}
+
+function drawDetail() {
+  const a = cur.a, admin = me.role === 'admin';
+  const brand = a.brands?.name || 'No brand', camp = a.campaigns?.name;
+  const expired = a.expires_at && a.expires_at < iso(new Date());
+  const canShare = a.status === 'approved' && !expired;
+  const pr = a.profiles, by = pr ? (pr.full_name || pr.email || 'Unknown') : 'Unknown';
+  const row = (l, v) => `<div class="drow"><span>${l}</span><b>${v}</b></div>`;
+  const pal = a.palette || [];
+  const prev = a.asset_type === 'image' && cur.url
+    ? `<img class="zoomable" src="${esc(cur.url)}" alt="" onclick="viewImg()"><span class="hint">Click to zoom</span>`
+    : cur.url ? `<div class="big">${a.asset_type === 'video' ? IC.video : IC.file}</div>`
+    : '<p class="muted" style="padding:24px;text-align:center">File not available (this may be a demo record).</p>';
+  const status = admin
+    ? ['draft', 'approved', 'archived'].map(s => `<button class="schip${a.status === s ? ' on' : ''}" style="--c:${STC[s]}" onclick="setStatus('${s}')">${s}</button>`).join('')
+    : `<span class="spill" style="background:${STC[a.status] || 'var(--arch)'}">${cap(a.status)}</span><small class="muted" style="display:block;margin-top:6px">Only admins can change the status.</small>`;
+  const vers = cur.versions.length ? cur.versions.map(v => {
+    const now = v.file_path === a.file_path;
+    return `<div class="vrow"><i class="vd${now ? ' cur' : ''}"></i><div><b>Version ${v.version_no}</b><small class="muted">${esc(String(v.created_at || '').slice(0, 10))}</small></div>
+      ${now ? '<span class="exp" style="margin-left:auto;background:var(--blush);color:var(--accent)">Current</span>' : ''}
+      <button class="lnk" style="${now ? '' : 'margin-left:auto'}" data-path="${esc(v.file_path)}" onclick="openPath(this.dataset.path)">Open</button></div>`;
+  }).join('') : '<p class="muted">No version history recorded yet.</p>';
+
+  $('#view').innerHTML = `<div class="pad">
+    <div class="head2"><div><button class="lnk" onclick="go('library')">&larr; LIBRARY / ASSET DETAILS</button>
+      <h1 class="greet" style="padding:0">${esc(a.title)}</h1><p class="muted">${esc(brand)}${camp ? ' · ' + esc(camp) : ''}</p></div>
+      ${admin ? '<button class="btn ghost sm" onclick="editAsset()">Edit</button>' : ''}</div>
+    ${expired ? `<div class="err" style="margin-top:14px">This asset expired on ${esc(a.expires_at)}. Do not use it in new materials.</div>` : ''}
+    <div class="det"><div>
+      <div class="prev">${prev}</div>
+      <button class="btn" style="width:100%;margin-top:14px" onclick="openPath(cur.a.file_path)">Open / Download</button>
+      <button class="btn ghost" style="width:100%;margin-top:10px" ${canShare ? '' : 'disabled'} onclick="shareSheet()">Share link &amp; QR code</button>
+      ${canShare ? '' : `<p class="muted" style="text-align:center;font-size:.78rem;margin-top:8px">${a.status !== 'approved' ? 'Only approved assets can be shared.' : 'Expired assets cannot be shared.'}</p>`}
+    </div><div class="stackc">
+      <div class="box"><h3>Details</h3>
+        ${row('Brand', esc(brand))}${row('Campaign', esc(camp || '-'))}${row('Type', esc(a.asset_type || '-'))}
+        ${row('Keywords', esc((a.keywords || []).join(', ') || '-'))}${row('Usage notes', esc(a.usage_notes || '-'))}
+        ${row('Uploaded', esc(String(a.created_at || '-').slice(0, 10)))}${row('Uploaded by', esc(by))}
+        ${row('Expires', a.expires_at ? esc(a.expires_at) + ' ' + expBadge(a.expires_at) : 'No expiry date')}
+        <div class="drow" style="border:0"><span>Status</span><div>${status}</div></div></div>
+      ${a.asset_type === 'image' ? `<div class="box"><h3>Colour palette</h3>${pal.length
+        ? `<div class="pals">${pal.map(h => `<button class="pal" data-hex="${esc(h)}" onclick="copyHex(this.dataset.hex)"><i style="background:${esc(h)}"></i>${esc(h)}</button>`).join('')}</div><small class="muted">Tap a colour to copy its code.</small>`
+        : '<p class="muted">No colours detected yet.</p>'}</div>` : ''}
+      <div class="box"><h3>Version history</h3>${vers}
+        ${admin ? '<button class="btn ghost sm" style="margin-top:10px" onclick="pickVersion()">Upload new version</button>' : '<small class="muted">Only admins can upload a new version.</small>'}</div>
+      ${admin ? '<button class="btn ghost" style="color:var(--danger);border-color:var(--danger)" onclick="deleteAsset()">Delete asset</button>' : ''}
+    </div></div></div>`;
+}
+
+function viewImg() {
+  const d = openModal(`<img class="vimg" src="${esc(cur.url)}" alt="" onclick="this.classList.toggle('z')"><p class="muted" style="text-align:center;margin-top:8px;font-size:.8rem">Click the picture to zoom, click outside to close</p>`);
+  d.classList.add('viewer');
+}
+function copyHex(h) { navigator.clipboard.writeText(h); toast('Copied ' + h); }
+
+async function openPath(path) {
+  const w = window.open('', '_blank');
+  const r = await sb.storage.from('assets').createSignedUrl(path, 600);
+  if (r.data?.signedUrl && w) w.location = r.data.signedUrl;
+  else { if (w) w.close(); toast('This file is not available (demo record?).'); }
+}
+
+async function setStatus(s) {
+  const { data, error } = await sb.from('assets').update({ status: s }).eq('id', cur.a.id).select();
+  if (error || !data.length) return toast('Not allowed: only admins can change the status.');
+  cur.a.status = s; toast('Status updated to ' + s + '.'); drawDetail();
+}
+
+async function editAsset() {
+  const a = cur.a;
+  const camps = (await sb.from('campaigns').select('id,name,brand_id').order('name')).data || [];
+  if (!brands.length) brands = (await sb.from('brands').select('id,name').order('name')).data || [];
+  const dlg = openModal(`<form class="form"><h2 class="logo" style="font-size:1.5rem">Edit details</h2>
+    <label>Title<input name="t" required value="${esc(a.title)}"></label>
+    <label>Brand<select name="b">${opts(brands.map(x => [x.id, x.name]), a.brand_id)}</select></label>
+    <label>Campaign (optional)<select name="c"></select></label>
+    <label>Type<select name="y">${opts([['image', 'image'], ['video', 'video'], ['document', 'document']], a.asset_type)}</select></label>
+    <label>Keywords (separate with commas)<input name="k" value="${esc((a.keywords || []).join(', '))}"></label>
+    <label>Usage notes<textarea name="n" rows="3">${esc(a.usage_notes || '')}</textarea></label>
+    <label>Expiry date (optional)<input name="e" type="date" value="${esc(a.expires_at || '')}"></label>
+    <div id="em2"></div>
+    <div class="acts"><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn">Save changes</button></div></form>`);
+  const f = dlg.querySelector('form').elements;
+  const fill = sel => { f.c.innerHTML = opts([['', 'None'], ...camps.filter(x => String(x.brand_id) === f.b.value).map(x => [x.id, x.name])], sel); };
+  fill(a.campaign_id); f.b.onchange = () => fill('');
+  dlg.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const { data, error } = await sb.from('assets').update({
+      title: f.t.value.trim(), brand_id: Number(f.b.value), campaign_id: f.c.value ? Number(f.c.value) : null,
+      asset_type: f.y.value, keywords: f.k.value.split(',').map(k => k.trim()).filter(Boolean),
+      usage_notes: f.n.value.trim(), expires_at: f.e.value || null
+    }).eq('id', a.id).select();
+    if (error || !data.length) { dlg.querySelector('#em2').innerHTML = `<div class="err">${error ? 'Could not save: ' + esc(error.message) : 'Not allowed: only admins can edit.'}</div>`; return; }
+    dlg.close(); toast('Details updated.'); openAsset(a.id);
+  };
+}
+
+function pickVersion() {
+  const i = document.createElement('input'); i.type = 'file';
+  i.onchange = () => uploadVersion(i.files[0]); i.click();
+}
+async function uploadVersion(file) {
+  if (!file) return;
+  const a = cur.a;
+  try {
+    toast('Uploading new version…');
+    let next;
+    if (!cur.versions.length) {
+      await sb.from('asset_versions').insert({ asset_id: a.id, version_no: 1, file_path: a.file_path });
+      next = 2;
+    } else next = cur.versions[0].version_no + 1;
+    const path = `${me.id}/${Date.now()}_v${next}_${file.name.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+    let r = await sb.storage.from('assets').upload(path, file, { contentType: file.type || 'application/octet-stream' });
+    if (r.error) throw r.error;
+    r = await sb.from('asset_versions').insert({ asset_id: a.id, version_no: next, file_path: path });
+    if (r.error) throw r.error;
+    const upd = { file_path: path };
+    if (a.asset_type === 'image') Object.assign(upd, { palette: null, color_tags: null, phash: null });
+    const u = await sb.from('assets').update(upd).eq('id', a.id).select();
+    if (u.error || !u.data.length) return toast('Only admins can replace the current file.');
+    toast('Version ' + next + ' uploaded.'); openAsset(a.id);
+  } catch (e) { toast('Version upload failed: ' + (e.message || e)); }
+}
+
+async function deleteAsset() {
+  const a = cur.a;
+  if (!confirm(`Delete "${a.title}"? It and all its versions will be permanently deleted.`)) return;
+  const paths = [...new Set([a.file_path, ...cur.versions.map(v => v.file_path).filter(Boolean)])];
+  const del = () => sb.from('assets').delete().eq('id', a.id).select();
+  let r = await del();
+  if (r.error && r.error.code === '23503') { await sb.from('asset_versions').delete().eq('asset_id', a.id); r = await del(); }
+  if (r.error) return toast('Could not delete: ' + r.error.message);
+  if (!r.data.length) return toast('Not allowed: the database refused to delete this asset.');
+  try { await sb.storage.from('assets').remove(paths); } catch (_) {}
+  toast('Asset deleted.'); go('library');
+}
+
+function shareSheet() {
+  const a = cur.a;
+  let secs = 86400;
+  const dlg = openModal(`<div class="form"><h2 class="logo" style="font-size:1.4rem">Share “${esc(a.title)}”</h2>
+    <p class="muted" style="font-size:.85rem">Anyone with the link or QR code can open this file until the link expires.</p>
+    <b style="font-size:.9rem">Link is valid for</b><div class="chips" id="sh-c" style="padding:0"></div>
+    <button class="btn" id="sh-b">Create link</button><div id="sh-r"></div>
+    <div class="acts"><button class="btn ghost" onclick="this.closest('dialog').close()">Close</button></div></div>`);
+  const draw = () => {
+    const c = dlg.querySelector('#sh-c'); c.innerHTML = '';
+    [['1 hour', 3600], ['1 day', 86400], ['7 days', 604800]].forEach(([l, s]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip' + (s === secs ? ' on' : ''); b.textContent = l;
+      b.onclick = () => { secs = s; dlg.querySelector('#sh-r').innerHTML = ''; draw(); };
+      c.appendChild(b);
+    });
+  };
+  draw();
+  dlg.querySelector('#sh-b').onclick = async () => {
+    const r = await sb.storage.from('assets').createSignedUrl(a.file_path, secs);
+    const box = dlg.querySelector('#sh-r');
+    if (r.error) { box.innerHTML = `<div class="err">Could not create the link: ${esc(r.error.message)}</div>`; return; }
+    const url = r.data.signedUrl;
+    let qr = '';
+    try { const q = qrcode(0, 'L'); q.addData(url); q.make(); qr = q.createSvgTag(4, 8); } catch (_) {}
+    box.innerHTML = `<div class="qr">${qr}</div><small class="muted" style="display:block;text-align:center">Valid until ${new Date(Date.now() + secs * 1000).toLocaleString()}</small>
+      <button class="btn ghost" style="width:100%;margin-top:10px" id="sh-cp">Copy link</button>`;
+    dlg.querySelector('#sh-cp').onclick = () => { navigator.clipboard.writeText(url); toast('Link copied.'); };
   };
 }
 
