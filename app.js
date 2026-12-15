@@ -103,7 +103,7 @@ function go(p) {
   page = p;
   document.querySelectorAll('.nav').forEach(n => n.classList.toggle('on', n.dataset.p === p));
   $('#side').classList.remove('open');
-  const pages = { library, upload, requests };
+  const pages = { library, upload, requests, dashboard, brands: brandsPage };
   (pages[p] || soon)();
 }
 
@@ -351,6 +351,108 @@ async function requestForm() {
     if (error) { dlg.querySelector('#rm').innerHTML = `<div class="err">Could not send: ${esc(error.message)}</div>`; return; }
     dlg.close(); toast('Request sent to the creative team.'); requests();
   };
+}
+
+/* ---------- dashboard (admin) ---------- */
+const FAM = { Red: '#D32F2F', Orange: '#F57C00', Yellow: '#FBC02D', Green: '#388E3C', Blue: '#1976D2', Purple: '#7B1FA2', Pink: '#EC407A', Brown: '#795548', Black: '#212121', White: '#FAFAFA', Gray: '#9E9E9E', Grey: '#9E9E9E', Beige: '#D7C4A3', Teal: '#00897B', Cream: '#F5E6C8' };
+const adminOnly = () => { $('#view').innerHTML = '<div class="soon">This page is for admins only.</div>'; };
+
+function barBox(title, obj, total, colorOf) {
+  const rows = Object.entries(obj).sort((a, b) => b[1] - a[1]);
+  return `<div class="box"><h3>${esc(title)}</h3>${rows.length ? rows.map(([k, v]) => `<div class="rowb">
+    <div class="rl"><span>${colorOf ? `<i class="sw" style="background:${colorOf(k)}"></i>` : ''}${esc(k)}</span><b>${v}</b></div>
+    <div class="bar2"><i style="width:${total ? Math.round(v / total * 100) : 0}%;${colorOf ? 'background:' + colorOf(k) : ''}"></i></div></div>`).join('') : '<p class="muted">No data yet.</p>'}</div>`;
+}
+
+async function dashboard() {
+  if (me.role !== 'admin') return adminOnly();
+  const { data: rows, error } = await sb.from('assets')
+    .select('title,asset_type,status,created_at,color_tags,expires_at,brands(name)').order('created_at', { ascending: false });
+  if (error) { $('#view').innerHTML = `<div class="soon">Could not load dashboard: ${esc(error.message)}</div>`; return; }
+
+  const today = iso(new Date()), soonD = iso(new Date(Date.now() + 30 * 864e5));
+  const expired = rows.filter(r => r.expires_at && r.expires_at < today);
+  const soon = rows.filter(r => r.expires_at && r.expires_at >= today && r.expires_at <= soonD);
+  const by = f => rows.reduce((o, r) => { const k = f(r); o[k] = (o[k] || 0) + 1; return o; }, {});
+  const withC = rows.filter(r => (r.color_tags || []).length);
+  const cols = {};
+  withC.forEach(r => r.color_tags.forEach(t => cols[t] = (cols[t] || 0) + 1));
+  const n = s => rows.filter(r => r.status === s).length;
+  const stat = (l, v) => `<div class="card stat"><b>${v}</b><small>${l}</small></div>`;
+  const first = me.name.trim().split(' ')[0];
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const attn = [...expired, ...soon];
+
+  $('#view').innerHTML = `<div class="pad">
+    <div class="head2"><div><h1 class="greet" style="padding:0">${hello}${first ? ', ' + esc(first) : ''}!</h1>
+      <p class="muted">Here’s an overview of your brand assets.</p></div>
+      <button class="btn ghost sm" onclick="dashboard()">Refresh</button></div>
+    <div class="stats">${stat('Total assets', rows.length)}${stat('Draft', n('draft'))}${stat('Approved', n('approved'))}${stat('Archived', n('archived'))}${stat('With colours', withC.length)}${stat('Expiring soon', soon.length)}${stat('Expired', expired.length)}</div>
+    <div class="box attn"><h3>Needs attention</h3>${attn.length ? attn.map(r => `<div class="arow"><div><b>${esc(r.title)}</b><small>${esc(r.brands?.name || 'No brand')} · ${esc(r.expires_at)}</small></div>${expBadge(r.expires_at)}</div>`).join('') : '<p class="muted">Nothing has expired or expires in the next 30 days.</p>'}</div>
+    <div class="grid2" style="margin-top:16px">
+      ${barBox('Assets per brand', by(r => r.brands?.name || 'No brand'), rows.length)}
+      ${barBox('Assets per type', by(r => r.asset_type || 'unknown'), rows.length)}
+      ${barBox('Assets per status', by(r => r.status), rows.length)}
+      ${barBox('Most used colours', cols, withC.length, k => FAM[k] || '#9E9E9E')}
+      <div class="box"><h3>Recent uploads</h3>${rows.slice(0, 5).map(r => `<div class="arow"><div><b>${esc(r.title)}</b><small>${esc(r.brands?.name || 'No brand')} · ${esc(String(r.created_at).slice(0, 10))}</small></div><small>${esc(r.status)}</small></div>`).join('') || '<p class="muted">No data yet.</p>'}</div>
+    </div></div>`;
+}
+
+/* ---------- brands & campaigns (admin) ---------- */
+function askName(title) {
+  return new Promise(res => {
+    let v = null;
+    const d = openModal(`<form class="form"><h2 class="logo" style="font-size:1.4rem">${esc(title)}</h2>
+      <label>Name<input name="n" required autofocus></label>
+      <div class="acts"><button type="button" class="btn ghost" onclick="this.closest('dialog').close()">Cancel</button><button class="btn">Add</button></div></form>`);
+    d.querySelector('form').onsubmit = e => { e.preventDefault(); v = e.target.elements.n.value.trim(); d.close(); };
+    d.addEventListener('close', () => res(v || null));
+  });
+}
+
+async function brandsPage() {
+  if (me.role !== 'admin') return adminOnly();
+  const [b, c, a] = await Promise.all([
+    sb.from('brands').select('id,name').order('name'),
+    sb.from('campaigns').select('id,name,brand_id').order('name'),
+    sb.from('assets').select('brand_id')
+  ]);
+  if (b.error) { $('#view').innerHTML = `<div class="soon">Could not load data: ${esc(b.error.message)}</div>`; return; }
+  const counts = {};
+  (a.data || []).forEach(r => counts[r.brand_id] = (counts[r.brand_id] || 0) + 1);
+  const camps = c.data || [];
+  $('#view').innerHTML = `<div class="pad">
+    <div class="head2"><div><h1 class="greet" style="padding:0">Brand Hub</h1><p class="muted">Manage your brands and their campaigns.</p></div>
+      <button class="btn sm" onclick="addBrand()">+ Add brand</button></div>
+    <h3 style="margin:24px 0 12px">Our Brands</h3>
+    <div class="grid2">${b.data.length ? b.data.map(x => `<div class="box"><div class="arow"><div><b>${esc(x.name)}</b><small>${counts[x.id] || 0} ${(counts[x.id] || 0) === 1 ? 'asset' : 'assets'}</small></div>
+      <button class="lnk" onclick="delRow('brands',${x.id},'${esc(x.name).replace(/'/g, '')}')">Delete</button></div>
+      ${camps.filter(k => k.brand_id === x.id).map(k => `<div class="arow"><span>${esc(k.name)}</span><button class="lnk" onclick="delRow('campaigns',${k.id},'${esc(k.name).replace(/'/g, '')}')">Delete</button></div>`).join('') || '<small class="muted">No campaigns yet.</small>'}
+      <button class="lnk" style="margin-top:10px" onclick="addCampaign(${x.id},'${esc(x.name).replace(/'/g, '')}')">+ Add campaign</button></div>`).join('') : '<div class="empty">No brands yet. Click "Add brand" to create one.</div>'}</div></div>`;
+}
+
+async function addBrand() {
+  const name = await askName('New brand');
+  if (!name) return;
+  const { error } = await sb.from('brands').insert({ name });
+  toast(error ? 'Could not add brand (is the name already used?)' : `Brand "${name}" added.`);
+  brands = []; brandsPage();
+}
+async function addCampaign(brandId, brandName) {
+  const name = await askName('New campaign for ' + brandName);
+  if (!name) return;
+  const { error } = await sb.from('campaigns').insert({ brand_id: brandId, name });
+  toast(error ? 'Could not add campaign.' : `Campaign "${name}" added.`);
+  brandsPage();
+}
+async function delRow(table, id, label) {
+  if (!confirm(`Delete "${label}"? This cannot be undone.`)) return;
+  const { data, error } = await sb.from(table).delete().eq('id', id).select();
+  if (error) toast(error.code === '23503' ? `Cannot delete "${label}": it is still used by assets or campaigns.` : 'Could not delete: ' + error.message);
+  else if (!data.length) toast('Not allowed: only admins can delete.');
+  else toast(`"${label}" deleted.`);
+  brands = []; brandsPage();
 }
 
 /* ---------- start ---------- */

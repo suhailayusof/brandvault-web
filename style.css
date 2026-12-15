@@ -100,3 +100,21 @@ textarea:focus{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .chk{display:flex;align-items:center;gap:10px;color:var(--ink)}
 .chk input{width:18px;height:18px;padding:0;accent-color:var(--maroon)}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--maroon);color:#fff;padding:12px 22px;border-radius:12px;z-index:100;box-shadow:var(--lift);font-size:.88rem}
+
+/* ---- dashboard + brand hub ---- */
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:14px;margin:18px 0}
+.stat{padding:16px 18px;animation:in .5s both}
+.stat b{font-size:1.9rem;font-weight:600;line-height:1.1;display:block}
+.stat small{color:var(--muted)}
+.attn{background:var(--blush2);margin-top:4px}
+.arow{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0}
+.arow b{display:block;font-size:.9rem;font-weight:500}
+.arow small{color:var(--muted);font-size:.78rem}
+.rowb{padding:6px 0}
+.rl{display:flex;justify-content:space-between;font-size:.88rem;margin-bottom:4px}
+.rl span{display:flex;align-items:center;gap:8px}
+.sw{width:16px;height:16px;border-radius:50%;border:1px solid var(--sand);display:inline-block}
+.bar2{height:10px;border-radius:6px;background:var(--blush);overflow:hidden}
+.bar2 i{display:block;height:100%;background:var(--accent);border-radius:6px;animation:grow .9s ease-out}
+@keyframes grow{from{width:0}}
+.lnk{border:0;background:none;color:var(--accent);font-weight:600;cursor:pointer;font-size:.85rem;padding:4px 0}
